@@ -1,0 +1,9 @@
+node_modules/
+package/
+.dsh-scratch/
+*.tgz
+*.zip
+!dist/*.tgz
+!dist/*.zip
+.DS_Store
+Thumbs.db

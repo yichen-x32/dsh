@@ -1,0 +1,40 @@
+{
+  "name": "dsh-workspace-tidy",
+  "version": "0.1.0",
+  "description": "Prevent AI models from littering the workspace with temporary files; track session-created scratch files and clean them up automatically.",
+  "license": "MIT",
+  "author": "yichen-x32 <2696549458@qq.com>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yichen-x32/dsh.git"
+  },
+  "homepage": "https://github.com/yichen-x32/dsh#readme",
+  "bugs": {
+    "url": "https://github.com/yichen-x32/dsh/issues"
+  },
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "workspace",
+    "cleanup",
+    "tidy"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

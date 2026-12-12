@@ -1,0 +1,19 @@
+# dsh-workspace-tidy bundle patch
+- insert:
+    - id: dsh-workspace-tidy
+      name: dsh-workspace-tidy
+      config:
+        enabled: true
+        # 'hint': allow write + remind model + auto-clean temp files on turn stop
+        # 'strict': block obvious root-level temp/debug files and redirect to .dsh-scratch/
+        guardMode: hint
+        scratchDir: .dsh-scratch
+        autoCleanOnTurnStop: true
+        cleanScratchOnTurnStop: false
+        autoCleanOnDispose: true
+        autoSnapshotRoot: true
+        staleScratchDays: 7
+        injectPrompt: true
+        exposeTool: true
+        extraTempPatterns: []
+        extraProtectedPaths: []
