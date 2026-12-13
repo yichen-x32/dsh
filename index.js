@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import {
   classifyPath,
@@ -51,6 +52,24 @@ function extractContextInfo(input) {
   return { sessionId, cwd }
 }
 
+/**
+ * Build the plugin-sourced notice handed to the agent loop.
+ * DSH >= 0.3.0-rc.1 accepts `UserMessage[]` (not plain strings) on
+ * `additionalContexts`, and a `notice` source must carry a bounded summary.
+ */
+function createNoticeMessage(text, summary) {
+  return {
+    id: randomUUID(),
+    role: 'user',
+    content: [{ type: 'text', text }],
+    source: {
+      kind: 'dsh-workspace-tidy',
+      form: 'notice',
+      summary: summary.length <= 120 ? summary : `${summary.slice(0, 119)}…`,
+    },
+  }
+}
+
 export function apply(ctx, rawConfig = {}) {
   const logger = typeof ctx.logger === 'function' ? ctx.logger('dsh-workspace-tidy') : ctx.logger
   const config = normalizeConfig(rawConfig)
@@ -74,21 +93,29 @@ export function apply(ctx, rawConfig = {}) {
   const disposers = []
 
   // 1) Static system prompt section (stable string keeps KV prompt cache intact)
+  // DSH >= 0.3.0-rc.1 takes a single PromptSection object; the positional
+  // (name, provider, {order}) form throws "prompt section ... order must be a
+  // finite number" and fails the whole plugin fiber.
   if (config.injectPrompt && ctx.systemPrompt?.section) {
-    const off = ctx.systemPrompt.section('workspace-tidy', () => PROMPT_SECTION_TEXT, {
+    const off = ctx.systemPrompt.section({
+      name: 'workspace-tidy',
       order: 45,
-      id: 'dsh-workspace-tidy:guidance',
+      text: () => PROMPT_SECTION_TEXT,
+      retirement: '工作区整洁规范不再生效：dsh-workspace-tidy 插件已移除。',
     })
     if (typeof off === 'function') disposers.push(off)
   }
 
   // 2) Pre-execute hook: snapshot pre-existing state, snapshot root for exec tools, and block root temp files in strict mode
   disposers.push(
-    ctx.on('tools/pre-execute', (exec) => {
+    // DSH >= 0.3.0-rc.1: `tools/pre-execute` is a waterfall — a listener must
+    // delegate through `next()` (or return its own decision) instead of just
+    // returning `{ kind: 'allow' }` from a non-delegating listener.
+    ctx.on('tools/pre-execute', async (exec, next) => {
       const toolName = exec?.name
       const args = exec?.arguments
       const { sessionId, cwd } = extractContextInfo(exec)
-      if (!cwd) return { kind: 'allow' }
+      if (!cwd) return next()
 
       ensurePrunedOnce(cwd)
 
@@ -97,15 +124,15 @@ export function apply(ctx, rawConfig = {}) {
         if (!session.rootSnapshot) {
           tracker.snapshotRoot(sessionId, cwd)
         }
-        return { kind: 'allow' }
+        return next()
       }
 
       if (!MUTATION_TOOLS.has(toolName) && !REMOVE_TOOLS.has(toolName)) {
-        return { kind: 'allow' }
+        return next()
       }
 
       const { targets, sourceToUntrack } = extractMutationPaths(toolName, args)
-      if (!targets || targets.length === 0) return { kind: 'allow' }
+      if (!targets || targets.length === 0) return next()
 
       const entries = []
       for (const rawTarget of targets) {
@@ -144,13 +171,17 @@ export function apply(ctx, rawConfig = {}) {
         })
       }
 
-      return { kind: 'allow' }
+      return next()
     }),
   )
 
   // 3) Post-execute hook: track newly created files, reconcile exec root snapshots, or untrack removed files
   disposers.push(
-    ctx.on('tools/post-execute', (exec, result) => {
+    // DSH >= 0.3.0-rc.1: this is a waterfall; observe first, then delegate.
+    // `additionalContexts` now carries UserMessage objects (not strings) and
+    // rides both decision variants, so a later listener may still replace or
+    // block the result.
+    ctx.on('tools/post-execute', async (exec, result, next) => {
       const toolName = exec?.name
       const { sessionId, cwd } = extractContextInfo(exec)
 
@@ -162,20 +193,26 @@ export function apply(ctx, rawConfig = {}) {
             for (const r of unhinted) tracker.markHinted(sessionId, r.relPath)
             const names = unhinted.map((r) => `"${r.relPath}"`).join('、')
             const scratchRel = tracker.getScratchRelDir(sessionId)
+            const decision = await next()
             return {
+              ...decision,
               additionalContexts: [
-                `[workspace-tidy] 检测到命令/脚本在工作区根目录新建了临时文件 ${names}，已纳入自动清理列表；若需长期保留，请调用 workspace_tidy({ action: "keep", path })，否则回合结束将自动删除（建议写入 ${scratchRel}/）。`,
+                createNoticeMessage(
+                  `[workspace-tidy] 检测到命令/脚本在工作区根目录新建了临时文件 ${names}，已纳入自动清理列表；若需长期保留，请调用 workspace_tidy({ action: "keep", path })，否则回合结束将自动删除（建议写入 ${scratchRel}/）。`,
+                  `workspace-tidy: 根目录新增临时文件 ${names}`,
+                ),
+                ...(decision.additionalContexts ?? []),
               ],
             }
           }
         }
-        return undefined
+        return next()
       }
 
       const pending = exec?.callId ? tracker.takePendingCall(exec.callId) : null
-      if (!pending) return undefined
+      if (!pending) return next()
 
-      if (isToolResultError(result)) return undefined
+      if (isToolResultError(result)) return next()
 
       if (REMOVE_TOOLS.has(toolName)) {
         for (const entry of pending.entries) {
@@ -183,7 +220,7 @@ export function apply(ctx, rawConfig = {}) {
             tracker.untrackPath(pending.sessionId, pending.cwd, entry.absTarget)
           }
         }
-        return undefined
+        return next()
       }
 
       if (pending.absSourceToUntrack && !existsSync(pending.absSourceToUntrack)) {
@@ -213,14 +250,20 @@ export function apply(ctx, rawConfig = {}) {
       if (hintTargets.length > 0) {
         const scratchRel = tracker.getScratchRelDir(pending.sessionId)
         const names = hintTargets.map((p) => `"${p}"`).join('、')
+        const decision = await next()
         return {
+          ...decision,
           additionalContexts: [
-            `[workspace-tidy] 检测到你在工作区根目录新建了临时文件 ${names}。请优先写入 "${scratchRel}/"；若这是正式交付物需要保留，请调用 workspace_tidy({ action: "keep", path })，否则回合结束将自动清理。`,
+            createNoticeMessage(
+              `[workspace-tidy] 检测到你在工作区根目录新建了临时文件 ${names}。请优先写入 "${scratchRel}/"；若这是正式交付物需要保留，请调用 workspace_tidy({ action: "keep", path })，否则回合结束将自动清理。`,
+              `workspace-tidy: 根目录新建 ${names}`,
+            ),
+            ...(decision.additionalContexts ?? []),
           ],
         }
       }
 
-      return undefined
+      return next()
     }),
   )
 
@@ -283,6 +326,7 @@ export function apply(ctx, rawConfig = {}) {
           },
         },
         required: ['action'],
+        additionalProperties: false,
       },
       output: {
         schema: {

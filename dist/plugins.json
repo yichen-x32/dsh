@@ -3,7 +3,7 @@
     "zh": "私有插件目录（dsh-workspace-tidy）",
     "en": "Private Catalog (dsh-workspace-tidy)"
   },
-  "updated": "2026-12-09",
+  "updated": "2026-12-13",
   "categories": {
     "productivity": {
       "zh": "效率与工作区",
@@ -12,7 +12,7 @@
   },
   "plugins": [
     {
-      "name": "dsh-workspace-tidy",
+      "name": "@yichen-x32/dsh-workspace-tidy",
       "owner": "yichen-x32",
       "url": "https://github.com/yichen-x32/dsh",
       "category": [
@@ -22,7 +22,7 @@
         "zh": "防止 AI 模型在工作区乱丢临时脚本与调试文件，支持会话隔离暂存与随建随清理。",
         "en": "Prevent AI models from littering the workspace with temporary files; track session-created scratch files and clean them up automatically."
       },
-      "tarball": "./dsh-workspace-tidy-0.1.0.tgz",
+      "tarball": "./yichen-x32-dsh-workspace-tidy-0.2.0.tgz",
       "added": "2026-12-09"
     }
   ]

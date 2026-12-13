@@ -1,7 +1,7 @@
 # dsh-workspace-tidy bundle patch
 - insert:
     - id: dsh-workspace-tidy
-      name: dsh-workspace-tidy
+      name: '@yichen-x32/dsh-workspace-tidy'
       config:
         enabled: true
         # 'hint': allow write + remind model + auto-clean temp files on turn stop
